@@ -1,0 +1,7 @@
+{
+  "tests/test_alloc.py::test_fifty_concurrent_redeems_create_one_payment_order": true,
+  "tests/test_alloc.py::test_expired_offer_racing_redeem_and_sweeper_releases_inventory": true,
+  "tests/test_alloc.py::test_payment_before_deadline_confirms_offer": true,
+  "tests/test_alloc.py::test_late_payment_is_rejected_then_sweeper_releases_inventory": true,
+  "tests/test_alloc.py::test_shared_schema_rejects_held_above_capacity": true
+}

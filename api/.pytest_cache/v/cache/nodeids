@@ -1,0 +1,18 @@
+[
+  "::DrandFetchTests::test_fetch_rejects_non_positive_round",
+  "::DrandFetchTests::test_fetch_rejects_randomness_that_does_not_hash_the_signature",
+  "::DrandFetchTests::test_fetch_rejects_relay_disagreement",
+  "::DrandFetchTests::test_fetch_requires_two_matching_valid_relays",
+  "::DrandFetchTests::test_fetch_waits_for_the_requested_round",
+  "::DrandTimingTests::test_round_at_returns_the_first_due_round",
+  "::DrandTimingTests::test_time_of_maps_rounds_to_genesis_intervals",
+  "app/alloc/test_payments.py::RazorpayAdapterTests::test_create_order_uses_paise_inr_and_an_offer_bound_receipt",
+  "app/alloc/test_payments.py::RazorpayAdapterTests::test_verify_payment_rejects_a_bad_checkout_signature_before_network_io",
+  "app/alloc/test_payments.py::RazorpayAdapterTests::test_verify_payment_rejects_an_uncaptured_payment",
+  "app/alloc/test_payments.py::RazorpayAdapterTests::test_verify_payment_requires_signature_and_matching_provider_records",
+  "tests/test_alloc.py::test_expired_offer_racing_redeem_and_sweeper_releases_inventory",
+  "tests/test_alloc.py::test_fifty_concurrent_redeems_create_one_payment_order",
+  "tests/test_alloc.py::test_late_payment_is_rejected_then_sweeper_releases_inventory",
+  "tests/test_alloc.py::test_payment_before_deadline_confirms_offer",
+  "tests/test_alloc.py::test_shared_schema_rejects_held_above_capacity"
+]
