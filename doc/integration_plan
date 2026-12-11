@@ -1,0 +1,255 @@
+# Fair Drop: integration plan for all four members
+
+## Context
+
+The PDF splits the build across four people: M1 web, M2 entry/identity/infra, M3 allocation, M4 proof/adversary. Each person will work alone on their own branch. The PDF already fixes these:
+- the contracts (schema, API table, JSON shapes, canonical bytes)
+- the handoff table (p.35)
+- the cross-seam tests (p.37)
+
+The PDF leaves open the details that decide whether four independent branches merge cleanly:
+- the tech stack beyond "React 18 + Vite"
+- frontend/ vs web/
+- where stubs live (so swaps don't conflict)
+- the error body, admin auth and the shape of Identity
+- fixture naming
+- ports, env and keys
+- a drift check
+- the merge order
+- the exact commands for each gate
+
+This plan writes one team-wide document that sits next to the PDF and locks those details. It adds no feature code. PDF p.38 asks whether code written before the event is allowed, so Stage 0 is done at the event.
+
+## Deliverables (on approval)
+
+1. *docs/INTEGRATION.md*, about 220 lines, outlined below. It applies to all members, not one.
+2. *Root CLAUDE.md*, about 40 lines. The PDF requires "CLAUDE.md matches this plan", and every member's Claude session needs the same rules. It contains:
+   - pointers to the PDF, then INTEGRATION.md
+   - the path-ownership rule
+   - the rules for changing contracts/
+   - the Stage 0 skeleton rule
+   - test commands
+   - "never edit another member's paths"
+3. Commit both with the PDF and .gitignore on main, and push only if the user says so.
+
+## INTEGRATION.md outline (every locked decision)
+
+### 1. Precedence
+PDF > INTEGRATION.md > docs/superpowers/specs/* (an old PoC) > frontend/README.md. INTEGRATION.md only fills gaps. It lists its three deviations from the PDF, which are §2 (JS verifier, no openapi-typescript) and §5 (stubs owned by the producer).
+
+### 2. Locked tech stack (derived from frontend/package.json)
+
+| Layer | Choice |
+|---|---|
+| Web | Node ≥ 20. React 18.3, react-router-dom 6.26 HashRouter (works with base: './'), three *0.128.0 pinned* (the engines in src/three/* need it), Vite 5.4 with @vitejs/plugin-react 4.3. **Plain JSX/ESM, no TypeScript.** |
+| Web additions (only these) | msw@^2 (dev), hash-wasm@^4 (Argon2id in a Worker) |
+| Web state / HTTP / tests | React hooks only (useDrop, useMe). One web/src/api/client.js over native fetch. Tests run with node --test, which is built in, and crypto.subtle is global in Node. No vitest, no state library. |
+| API | python:3.12-slim; FastAPI ~0.115, uvicorn[standard], Pydantic 2, *psycopg[binary,pool] 3.2 with raw SQL* (schema.sql is the only copy of the schema; an ORM would be a second one), PyJWT[crypto] 2 (EdDSA), cryptography (Ed25519), httpx (drand, Turnstile), argon2-cffi |
+| common / verify / harness | Python floor is *3.10*, because laptops have 3.10.11 and verify.py must run on an outsider's machine. That rules out tomllib, and fromisoformat("…Z"), which only works from 3.11. canonical.py owns parse_ts and fmt_ts. Installed as a package with pip install -e common. Dependencies: common uses cryptography and argon2-cffi; verify uses common and httpx (per PDF); harness uses common, httpx and pyyaml. |
+| Tests | pytest, plus the anyio plugin, which ships with FastAPI |
+| DB | postgres:16 only |
+
+Deviations from the PDF:
+- *The browser verifier is JS, not TS.* It is still a second language next to Python, which is what the PDF's argument needs.
+- *openapi-typescript is dropped.* Types with no type-checker are decoration. The drift check in §7 enforces the contract instead.
+
+### 3. Repo reconciliation (Stage 0, step 0)
+
+Rename the folder with git mv frontend web. The PDF says web/ everywhere, and renaming once beats four people translating paths. Then reuse the prototype like this:
+- *Keep:*
+  - src/three/* (createX(el, opts) / dispose())
+  - src/components, src/styles
+  - from lib/constants.js: isLite (already matches the PDF's ?lite=1), prefersReduced, pad2, fmt
+  - pages FairDrop.jsx, Verify.jsx, JudgeDashboard.jsx and FanResults.jsx, as hosts for the entry flow, verifier, dashboard and results
+- *Replace:* pages/concert/store.js simulates a client-side queue in localStorage. That contradicts the PDF, which wants no queue, server-derived status and the JWT in sessionStorage. It becomes the useDrop/useMe jittered polling hooks in web/src/api/.
+- *Delete:*
+  - SEED/COMMIT/ROOT (the seed-commit model, which drand replaces)
+  - lib/sha256.js (the verifier uses SubtleCrypto)
+- *Adapt data.js:*
+  - CONCERTS/TIERS shrink to a presentation map keyed by drop_id/tier_id, holding hue, photo, lineup and color.
+  - Name, price, capacity and phase come from the API.
+  - money() changes from dollars to a formatter over amount_paise / price_paise.
+
+### 4. Branch model
+- main is protected: PR only, CI green, 1 approval. A PR that touches contracts/ needs *3 approvals and an info.version bump* (PDF rule).
+- Member branches are m1-web, m2-entry, m3-alloc and m4-proof. Short feature branches off them are fine.
+- Merge main into your branch every 3 hours or less, which matches the hackathon's 3-hour push rule. Merge to main small and often.
+- Path ownership follows the PDF's repo layout. *Never create or edit a file under another member's path.* If you need a change there, open a PR and tag the owner.
+
+### 5. Stage 0: one commit of contracts and skeletons (first hour, on main, before anyone branches)
+
+*Key mechanism:* every function that crosses members exists on main from hour 1, at its real import path, with the PDF's exact signature and a placeholder body. Consumers import the real path from day one, and the producer later replaces only the body. Swapping in the real piece is then a merge, not an edit, and it never conflicts.
+
+This deviates from the PDF's "the consumer writes the stub": the placeholders are the same, but the producer owns them, so no stub ever exists in two places.
+
+| Path | Owner | Placeholder body |
+|---|---|---|
+| contracts/schema.sql, contracts/openapi.yaml (every row of the API table, with a fixed operationId and the Error schema), common/fairdrop_common/enums.py, common/pyproject.toml | M2 | real (copied from the PDF) |
+| contracts/fixtures/* | M1 | real |
+| contracts/canonical.md | M4 | real |
+| common/…/canonical.py (config_bytes, snapshot_bytes, exclusions_bytes, receipt_bytes, parse_ts, fmt_ts) | M4 | the PDF's JSON rule, untested |
+| common/…/rank.py rank(...) | M4 | sort by entry_id |
+| common/…/sybil.py apply(rules, entries) | M4 | [] (excludes nothing, per PDF) |
+| common/…/drand.py | M3 | round_at/time_of real (two lines each, genesis 1692803367, period 3); fetch raises |
+| common/…/pow.py solve/verify | M2 | [0]*k / True |
+| common/…/crypto.py sign_receipt/verify_receipt | M2 | "" / True |
+| api/app/main.py (app, lifespan, error handler, both `include_router`s, starts both `background()`s). *Frozen after Stage 0.* | M2 | real |
+| api/app/db.py (one psycopg AsyncConnectionPool from DATABASE_URL, conn() dependency) | M2 | real |
+| api/app/deps.py (Identity, current_identity(), require_admin(), TEST_IDENTITY) | M2 | current_identity raises 401; require_admin real |
+| api/app/errors.py (ApiError(status, code, **extra) and its handler) | M2 | real |
+| api/app/entry/__init__.py, api/app/alloc/__init__.py (router = APIRouter(), async def background(): return) | M2, M3 | empty |
+| web/src/pow/index.js solvePow(params, onProgress, signal) → Promise<number[]> | M2 | fake: 16 ticks over 3 s (PDF) |
+| web/src/verify/index.js export default Verifier({ dropId }) | M4 | shows the hashes (PDF) |
+| docker-compose.yml, api/Dockerfile (build context . so common/ is included), .env.example, scripts/gen_keys.py, .github/workflows/ci.yml, contracts/check.py | M2 | real |
+
+The Stage 0 gate is the PDF's gate (docker compose up gives Postgres with the schema applied, and the web app runs on MSW) plus two checks:
+- python contracts/check.py fixtures passes.
+- pytest common imports every placeholder.
+
+*Only after this does anyone branch.*
+
+### 6. Seam contracts the PDF leaves open (locked here)
+
+*Error body.*
+- Every error is {"error": "<ErrorCode>", "message": "<plain sentence>", ...extra}. For example, 409 payment_window_closed adds "refund": true.
+- FastAPI's default {"detail"} never reaches a client: 422 maps to 400 invalid_request, and a bad JWT returns 401 unauthorized.
+- *Two codes are added to ErrorCode in Stage 0:* invalid_request and unauthorized.
+
+*Auth.*
+- Private routes take Authorization: Bearer <JWT> (PDF).
+- Admin routes take X-Admin-Key: <ADMIN_KEY>.
+- Identity is a dataclass with identity_id, sub, account_created_at, device_hash and payment_fingerprint.
+- Tests use app.dependency_overrides[current_identity] = lambda: TEST_IDENTITY.
+
+*Wire formats.*
+- drop_id: a UUID string. The rank digest uses drop_id.bytes.
+- entry_id: 32 hex characters.
+- tier_id: a slug.
+- Timestamps: ISO UTC ending in Z. The precision of accepted_at is pinned by canonical.md and the vectors (the PDF text says microseconds but its example shows milliseconds).
+- Money: integer paise.
+- order_id: crypto.randomUUID(), stored in sessionStorage keyed by offer_id.
+
+*DB write ownership.*
+- M2 writes drops, tiers (except held), entries (insert, registered/excluded) and snapshots.
+- M3 writes draws, ranks, offers, tiers.held, and entries.status after the seal.
+- Nobody writes columns that belong to someone else.
+
+*Handoffs and background jobs.*
+- The seal hands off to the draw *through the DB, not a call.* M2's seal ends with phase sealed, a snapshots row and a timestamp proof. M3's alloc.background() draws once round R is out and the proof predates R.
+- No import ever crosses between entry/ and alloc/.
+- Each package has one background() coroutine, started by the lifespan in main.py. It must be safe to restart, because Stage 4 tests a restart.
+
+*Fixtures.*
+- Names follow contracts/fixtures/<operationId>.<status>[.<variant>].json. Examples: getMe.200.offered.json, getMe.200.excluded.json, redeemOffer.409.offer_expired.json.
+- The operationId list is fixed in Stage 0: listDrops, getDrop, login, getPowChallenge, createEntry, getSnapshot, getExclusions, getKeys, getMe, getDraw, redeemOffer, payOffer, declineOffer, getInvariants, adminCreateDrop, adminOpen, adminSeal, adminDraw, adminOutcomes, adminReset.
+- MSW picks the variant from ?scenario= in the URL, so every screen state can be shown, from the demo panel too.
+- M4's fixture server serves the same files.
+
+*results.json.*
+- M4 commits an example at contracts/fixtures/results.json early in Stage 1.
+- The harness writes web/public/results.json, which is gitignored.
+- The dashboard fetches ./results.json and falls back to the fixture.
+
+*Ports and env.*
+- Ports: Postgres 5432, API 8000, web 5173.
+- The Vite proxy sends /api and /platform to VITE_PROXY_TARGET. That defaults to http://localhost:8000; compose sets http://api:8000. The browser is therefore always same-origin and there is no CORS code.
+- *"One env var to go live" means VITE_MSW:* VITE_MSW=1 serves fixtures, and unset uses the real API.
+- .env.example contains:
+  - DATABASE_URL
+  - ADMIN_KEY
+  - TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+  - VITE_TURNSTILE_SITEKEY=1x00000000000000000000AA (Cloudflare's always-pass test keys)
+  - DEMO_MODE=1
+  - KEYS_DIR=./keys
+
+*Keys.*
+- keys/platform_ed25519.pem, keys/receipt_ed25519.pem and keys/pow_hmac.key.
+- Created once by gen_keys.py, which refuses to overwrite them. Gitignored and mounted into the API container. Never regenerated (PDF).
+
+*Schema changes.*
+- schema.sql is mounted into /docker-entrypoint-initdb.d/, so it only runs on an empty volume.
+- After any schema change, run docker compose down -v.
+
+*Phone testing needs HTTPS.*
+- crypto.subtle and crypto.randomUUID only work in a secure context, so plain-HTTP LAN addresses break the verifier and checkout.
+- Use cloudflared tunnel --url http://localhost:5173.
+- Vite 5.4's host check needs server.allowedHosts: ['.trycloudflare.com'].
+
+### 7. Contract drift guard (.github/workflows/ci.yml, every PR to main)
+
+CI runs four jobs:
+1. python contracts/check.py fixtures
+   - Every fixture validates against the schema for its operationId and status in openapi.yaml.
+   - Every operationId has a success fixture.
+   - Every ErrorCode has a fixture.
+   - It uses pyyaml and jsonschema. OpenAPI 3.1 schemas are JSON Schema 2020-12, so no OpenAPI library is needed.
+2. pytest common api against a postgres:16 service with the schema applied. This includes the Python golden vectors.
+3. node --test web/src: the browser verifier against contracts/vectors/.
+4. npm --prefix web ci && npm --prefix web run build.
+
+Outside CI, at each gate, run python contracts/check.py live http://localhost:8000. It validates real responses against the same openapi.yaml, so fixtures and the backend are both pinned to one file.
+
+### 8. Merge order and gates
+
+Stage 1 merges to main follow dependencies, not a schedule. Each one lands when its own tests are green:
+1. *M4:* canonical, rank, sybil and the vectors (M2's seal and M3's draw need them first).
+2. *M3:* drand.fetch.
+3. *M2:* login, current_identity, keys. Everyone then stops using overrides in dev.
+4. *M2:*
+   - entries, fence and seal
+   - the real solvePow worker; M1 changes nothing for it
+5. *M3:*
+   - redeem, pay, decline, sweeper, /me and invariants, built on seed_offers.py
+6. *M1:* screens on MSW, at any time (they touch only web/).
+7. *M3:* the draw job, last (it needs a real sealed snapshot, per PDF).
+8. *M4:*
+   - verify.py and the Verifier component
+   - the harness moves from the fixture server to the real API
+
+*Gate A* commands. The CLI shapes are locked here; M4 may only extend them.
+
+docker compose down -v && docker compose up -d --build
+python contracts/check.py live http://localhost:8000
+cloudflared tunnel --url http://localhost:5173   # phone: login → PoW → enter
+# demo panel: open → seal → draw (after round R) → buy → pay
+python verify/verify.py http://localhost:8000 <drop_id> --receipt receipt.json   # exit 0
+# /verify page shows PASS for the same drop
+
+
+*Gate B* commands:
+
+python -m harness http://localhost:8000 --profiles harness/profiles.yaml --out web/public/results.json
+curl localhost:8000/api/drops/<drop_id>/invariants   # held<=capacity, oversell 0, double-redeem 0
+# /judges dashboard: three bars render from results.json
+
+
+*Stage 4* is per the PDF.
+
+### 9. Checklist before every merge to main
+- [ ] main is merged in and CI is green.
+- [ ] If you changed a shape: openapi.yaml, the fixture and info.version are updated in the same PR, with 3 approvals.
+- [ ] You touched no file outside your paths. main.py is untouched after Stage 0.
+- [ ] docker compose down -v && docker compose up -d --build still runs end to end ("main always runs").
+- [ ] The cross-seam test you own (PDF p.37) passes.
+
+### 10. Decide before Stage 0 ends (PDF p.38–39)
+
+| Decision | Owner | Default |
+|---|---|---|
+| Is pre-event code allowed? | the organisers | blocks everything else |
+| Weighted Individual Lottery or Group Lottery? It changes the schema. | the team | WIL (PDF default) |
+| Sybil rule values | the team | to be set |
+| Demo timings | the team | 45 s TTL, 30 s pay, 3 rounds |
+| PoW difficulty | M2, after phone timing | to be set |
+| Edge admission token | the team | skip |
+
+## Critical files
+- Read: Fair Drop — Three-Person Build Plan.pdf (pp. 7–8, 16–19, 20–25, 31, 34–39), frontend/package.json, frontend/vite.config.js, frontend/src/{App,main}.jsx, frontend/src/pages/concert/{store,data}.js, frontend/src/lib/constants.js.
+- Write: docs/INTEGRATION.md, CLAUDE.md. Nothing else.
+
+## Verification
+- *API coverage:* every row of the PDF API table maps to one operationId in §6.
+- *Handoff coverage:* every row of the handoff table (p.35) maps to either a Stage 0 placeholder (§5) or the DB seam (§6).
+- *Independent build:* for each member, walk through branching from main after Stage 0, building alone and merging. Confirm that every cross-member import resolves to a Stage 0 placeholder and that no step needs another member's unmerged code.
+- *Diff scope:* git status shows only docs/INTEGRATION.md and CLAUDE.md as new, plus the files already untracked.
+- *Length:* CLAUDE.md stays well under 200 lines (global rule), and INTEGRATION.md is about 220 lines.
